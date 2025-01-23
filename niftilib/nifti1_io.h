@@ -367,7 +367,7 @@ NIO_API znzFile nifti_image_open( const char * hname, const char * opts, nifti_i
 NIO_API znzFile nifti_image_write_hdr_img( nifti_image *nim, int write_data,
                                            const char* opts);
 NIO_API znzFile nifti_image_write_hdr_img2( nifti_image *nim , int write_opts ,
-                                            const char* opts, znzFile imgfile, 
+                                            const char* opts, znzFile imgfile,
                                             const nifti_brick_list * NBL);
 NIO_API size_t  nifti_read_buffer( znzFile fp, void* dataptr, size_t ntot,
                                    nifti_image *nim);
@@ -377,7 +377,7 @@ NIO_API size_t  nifti_write_buffer( znzFile fp, const void * buffer, size_t numb
 NIO_API nifti_image *nifti_read_ascii_image( znzFile fp, char *fname, int flen,
                                              int read_data);
 NIO_API znzFile nifti_write_ascii_image( nifti_image *nim, const nifti_brick_list * NBL,
-                                         const char * opts, int write_data, 
+                                         const char * opts, int write_data,
                                          int leave_open);
 
 

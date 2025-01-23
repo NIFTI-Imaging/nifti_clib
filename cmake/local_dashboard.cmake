@@ -1,10 +1,10 @@
 ##
-## Intended to be run from a local build with 
+## Intended to be run from a local build with
 set(DUMMY_VARIABLE_FOR_EASY_COMMANDLINE_PARSING
 """
   export AGENT_BUILDDIRECTORY=/tmp/NIFTIworkspace
   export BUILD_SOURCESDIRECTORY=${AGENT_BUILDDIRECTORY}/nifti_clib
-  export BUILD_SOURCEBRANCHNAME=master 
+  export BUILD_SOURCEBRANCHNAME=master
   export CTEST_SCRIPT_DIRECTORY=$(pwd)
   ctest -S ${CTEST_SCRIPT_DIRECTORY}/local_dashboard.cmake -V -j 4
 """
@@ -84,7 +84,7 @@ if(NOT CTEST_BUILD_NAME)
 endif()
 
 set(dashboard_cache "
-    CMAKE_BUILD_TYPE:STRING=None 
+    CMAKE_BUILD_TYPE:STRING=None
     BUILD_TESTING:BOOL=ON
     BUILD_EXAMPLES:BOOL=${BUILD_EXAMPLES}
     BUILD_SHARED_LIBS:BOOL=${BUILD_SHARED_LIBS}

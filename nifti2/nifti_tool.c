@@ -242,7 +242,7 @@ static const char * g_hdr_timing_fnames[NT_HDR_TIME_NFIELDS] = {
      "dim_info", "dim", "pixdim", "xyzt_units" };
 static const char * g_nim_timing_fnames[NT_NIM_TIME_NFIELDS] = {
      "slice_code", "slice_start", "slice_end", "slice_duration",
-     "slice_dim", "phase_dim", "freq_dim", 
+     "slice_dim", "phase_dim", "freq_dim",
      "dim", "pixdim", "xyz_units", "time_units" };
 
 

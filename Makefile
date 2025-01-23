@@ -104,7 +104,7 @@ FSLIO_LIBS	=	$(FSLIO_PATH) -lfslio
 
 all:	   znz nifti nifticdf fslio install mention_cmake
 
-install:   znz_install nifti_install nifticdf_install fslio_install 
+install:   znz_install nifti_install nifticdf_install fslio_install
 
 clean:	   znz_clean nifti_clean nifticdf_clean fslio_clean
 

@@ -9,7 +9,7 @@
                 TIME_SERIES, NODE_INDEX, RGB_VECTOR, RGBA_VECTOR, SHAPE
 
         08 Mar 2019 [PT,DRG]
-           - Updated to include [qs]form_code = 5 
+           - Updated to include [qs]form_code = 5
 
  */
 

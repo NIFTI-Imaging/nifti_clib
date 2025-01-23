@@ -259,7 +259,7 @@ afni_xml_list axml_read_buf(const char * buf_in, int64_t bin_len)
     /* check for early termination */
     bin_remain = loc_strnlen(buf_in, bin_len);
     if( bin_remain < bin_len && xd->verb > 1 )
-       fprintf(stderr,"-- AXML: truncating buffer from %" PRId64 
+       fprintf(stderr,"-- AXML: truncating buffer from %" PRId64
                       " to %" PRId64 "\n", bin_len, bin_remain);
 
     /* create a new buffer */

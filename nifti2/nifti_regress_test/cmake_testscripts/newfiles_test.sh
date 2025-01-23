@@ -28,7 +28,7 @@ ${NT} -copy_image -prefix ${OUT_DATA}/ncopy4.nii -infiles ${OUT_DATA}/new4.nii.g
 ${NT} -copy_image -prefix ${OUT_DATA}/ncopy5.nii -infiles ${OUT_DATA}/new5.nia
 
 # verify that they are all the same
-# note: MAKE_IM defaults to NIFTI-2, while .nia is NIFTI-1, 
+# note: MAKE_IM defaults to NIFTI-2, while .nia is NIFTI-1,
 #       so either skip index 5 or convert to NIFTI-2
 set count = 0
 for index in 2 3 4 ; do

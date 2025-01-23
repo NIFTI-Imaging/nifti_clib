@@ -169,7 +169,7 @@ typedef struct {
 
 /* ================================================================= */
 /* matrix operations                                                 */
-/* (macros allow them to apply to either mat44 or dmat44)            */ 
+/* (macros allow them to apply to either mat44 or dmat44)            */
 
 /* fill MAT44 with MAT33 fields, then pad with 0.0 and a 1.0 at 3,3  */
 #define NT_MAT33_TO_MAT44(m33, m44) do {                 \
