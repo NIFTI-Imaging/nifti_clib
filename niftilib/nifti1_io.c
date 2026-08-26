@@ -456,6 +456,7 @@ static char *escapize_string   (const char *str);
 static int nifti_image_write_engine(nifti_image *nim, int write_opts,
            const char *opts, znzFile *imgfile, const nifti_brick_list *NBL);
 static znzFile nifti_image_load_prep( nifti_image *nim );
+static double  nifti_clamp_for_bytes( double d, size_t nbytes );
 static int     has_ascii_header(znzFile fp);
 /*---------------------------------------------------------------------------*/
 
@@ -3891,10 +3892,10 @@ nifti_image* nifti_convert_nhdr2nim(struct nifti_1_header nhdr,
    is_onefile = is_nifti && NIFTI_ONEFILE(nhdr) ;
 
    if( is_onefile ){
-     ioff = (int)nhdr.vox_offset ;
+     ioff = (int)nifti_clamp_for_bytes( nhdr.vox_offset, sizeof(int) ) ;
      if( ioff < (int) sizeof(nhdr) ) ioff = (int) sizeof(nhdr) ;
    } else {
-     ioff = (int)nhdr.vox_offset ;
+     ioff = (int)nifti_clamp_for_bytes( nhdr.vox_offset, sizeof(int) ) ;
    }
    nim->iname_offset = ioff ;
 
@@ -4373,8 +4374,13 @@ nifti_image * nifti_read_ascii_image(znzFile fp, char *fname, int flen,
    }
    nim->nifti_type = NIFTI_FTYPE_ASCII ;
 
-   /* compute remaining space for extensions */
-   remain = flen - txt_size - (int)nifti_get_volsize(nim);
+   /* compute remaining space for extensions, in size_t so a huge declared
+      volume can't drive signed-integer overflow (flen/txt_size are int and
+      nifti_get_volsize() is size_t).  remain <= flen, so it fits back in int. */
+   {
+      size_t used = nifti_get_volsize(nim) + ((txt_size > 0) ? (size_t)txt_size : 0);
+      remain = ( flen > 0 && (size_t)flen > used ) ? (int)((size_t)flen - used) : 0;
+   }
    if( remain > 4 ){
       /* read extensions (reposition file pointer, first) */
       znzseek(fp, txt_size, SEEK_SET);
@@ -4390,7 +4396,8 @@ nifti_image * nifti_read_ascii_image(znzFile fp, char *fname, int flen,
    if( read_data && rv != 0 ){
       if( g_opts.debug > 1 )
          fprintf(stderr,"-d failed image_load, free nifti image struct\n");
-      free(nim);
+      nifti_image_free(nim);   /* not bare free(nim): also frees fname/iname/
+                                  extensions that nifti_image_from_ascii set */
       return NULL;
    }
 
@@ -4932,6 +4939,32 @@ int nifti_image_load( nifti_image *nim )
    }
 
    ntot = nifti_get_volsize(nim);
+
+   /**- refuse to allocate more than the data file can actually supply.
+        A tiny header can declare enormous dims (dim[] * nbyper), which would
+        otherwise drive a multi-gigabyte calloc before the short read that
+        rejects the file.  For an uncompressed file the remaining byte count is
+        known cheaply, so check it first; a gzip stream's uncompressed size is
+        not known here, so that path is left to nifti_read_buffer's short-read
+        check as before. */
+   if( nim->iname != NULL && !nifti_is_gzfile(nim->iname) )
+   {
+     znz_off_t cur = znztell(fp) ;
+     if( cur >= 0 && znzseek(fp,0,SEEK_END) == 0 )
+     {
+        znz_off_t end = znztell(fp) ;
+        (void)znzseek(fp,cur,SEEK_SET) ;      /* restore read position */
+        if( end >= cur && (size_t)(end - cur) < ntot )
+        {
+           if( g_opts.debug > 0 )
+              fprintf(stderr,"** nifti_image_load: data file has %u byte(s)"
+                      " but image needs %u\n",
+                      (unsigned)(end - cur),(unsigned)ntot) ;
+           znzclose(fp) ;
+           return -1 ;
+        }
+     }
+   }
 
    /**- if the data pointer is not yet set, get memory space for the image */
 
@@ -6482,7 +6515,28 @@ int nifti_short_order(void)   /* determine this CPU's byte order */
 /* macro to check lhs string against "n1"; if it matches,
    interpret rhs string as a number, and put it into nim->"n2" */
 
-#define QQNUM(n1,n2,tt) if( strcmp(lhs,#n1)==0 ) nim->n2=(tt)(strtod(rhs,NULL))
+/*----------------------------------------------------------------------*/
+/*! clamp a parsed floating value to the signed range of a field of nbytes
+    bytes, mapping NaN to 0.  Converting an out-of-range or non-finite double
+    straight to a narrower integer type is undefined behaviour, and the .nia
+    text reader (QNUM, below) and the binary vox_offset cast both feed
+    attacker-controlled numbers into such casts.  Float-typed fields are
+    clamped to the 32-bit range as well, which never alters a legitimate
+    voxel dimension, quaternion or intent value.                          */
+/*----------------------------------------------------------------------*/
+static double nifti_clamp_for_bytes( double d, size_t nbytes )
+{
+   double lo, hi ;
+   if( d != d ) return 0.0 ;                              /* NaN */
+   if     ( nbytes >= 8 ){ lo = -9.2233720368547758e18 ; hi = 9.2233720368547758e18 ; }
+   else if( nbytes >= 4 ){ lo = -2147483648.0 ;          hi = 2147483647.0 ; }
+   else                  { lo = -32768.0 ;               hi = 32767.0 ; }
+   if( d < lo ) return lo ;
+   if( d > hi ) return hi ;
+   return d ;
+}
+
+#define QQNUM(n1,n2,tt) if( strcmp(lhs,#n1)==0 ) nim->n2=(tt)nifti_clamp_for_bytes(strtod(rhs,NULL),sizeof(tt))
 
 /* same, but where "n1" == "n2" */
 
@@ -6581,9 +6635,11 @@ nifti_image *nifti_image_from_ascii( const char *str, int * bytes_read )
                nim->nifti_type = NIFTI_FTYPE_ASCII ;
      }
      else if( strcmp(lhs,"header_filename") == 0 ){
+       if( nim->fname ) free(nim->fname) ;   /* a repeated key would otherwise leak */
        nim->fname = nifti_strdup(rhs) ;
      }
      else if( strcmp(lhs,"image_filename") == 0 ){
+       if( nim->iname ) free(nim->iname) ;   /* a repeated key would otherwise leak */
        nim->iname = nifti_strdup(rhs) ;
      }
      else if( strcmp(lhs,"sto_xyz_matrix") == 0 ){
