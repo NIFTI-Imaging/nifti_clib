@@ -5007,6 +5007,12 @@ nifti_image* nifti_convert_n2hdr2nim(nifti_2_header nhdr, const char * fname)
      ERREX("bad datatype") ;
    }
 
+   if( nhdr.dim[0] < 0 || nhdr.dim[0] > 7 )
+   {
+     free(nim);
+     ERREX("bad dim[0]") ;
+   }
+
    if( nhdr.dim[1] <= 0 )
    {
      free(nim);
