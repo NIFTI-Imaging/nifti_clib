@@ -740,6 +740,8 @@ static void update_nifti_image_for_brick_list( nifti_image * nim ,
               nim->nx, nim->ny, nim->nz, nim->nt, nim->nu, nim->nv, nim->nw);
    }
 
+   /* 2026.12.19  Set dim[0] before counting voxels.  Selecting the
+    * same 3D brick twice adds a fourth dimension of length 2. */
    nim->dim[0] = nim->ndim = ndim;
    nim->nvox = nifti_count_voxels(nim->dim, nim->nbyper);
 }
@@ -778,17 +780,25 @@ int nifti_update_dims_from_array( nifti_image * nim )
       return 1;
    }
 
-   /* 2026.12.19  Work on a copy so an overflow cannot leave the new
-    * dimensions paired with the old voxel count. */
+   /* 2026.12.19  The caller has already changed nim->dim[].  Work on
+    * a copy so we can leave nx, ny, ..., nvox alone if the size overflows. */
    memcpy(dim, nim->dim, sizeof(dim));
+
+   /* 2026.12.19  Keep the usual default of 1 for missing dimensions.
+    * For example, if a time series is now a single 3D volume, dim[4]
+    * may still hold the old number of time points. */
    for( c = 1; c <= 7; c++ )
       if( c > dim[0] || dim[c] < 1 ) dim[c] = 1;
+
    nvox = nifti_count_voxels(dim, nim->nbyper);
    if( nvox < 0 ){
       fprintf(stderr,"** NIFTI update_dims: image size too large\n");
       return 1;
    }
 
+   /* 2026.12.19  Now that the size checks passed, keep dim[] and
+    * nx, ny, ... in sync.  As before, copy the voxel spacings from
+    * pixdim[] even for dimensions we set to 1. */
    memcpy(nim->dim, dim, sizeof(dim));
    nim->nx = dim[1];  nim->dx = nim->pixdim[1];
    nim->ny = dim[2];  nim->dy = nim->pixdim[2];
@@ -9177,14 +9187,21 @@ int64_t nifti_read_collapsed_image( nifti_image * nim, const int64_t dims [8],
 }
 
 
-/* 2026.12.19  Unused dimensions may contain arbitrary values.  Skip
- * them to avoid overflow when computing strides for a short dim array. */
+/* 2026.12.19  Use nim so we know how many dimensions to use.  The old
+ * size array started at dim[1], leaving out the count in dim[0].
+ * Multiplying by unused dimensions can overflow even for a small image. */
 static void compute_strides(int64_t *strides, const nifti_image *nim)
 {
    int i;
+
+   /* 2026.12.19  A step in x skips one voxel, a step in y skips a
+    * whole row, and so on.  The caller has checked that the full
+    * image size in bytes fits in int64_t, so each stride fits too. */
    strides[0] = nim->nbyper;
    for( i = 1; i < nim->ndim; i++ )
       strides[i] = nim->dim[i] * strides[i-1];
+
+   /* 2026.12.19  The subregion reader uses all 7 strides in each offset. */
    for( ; i < 7; i++ ) strides[i] = 0;
 }
 
