@@ -7004,6 +7004,8 @@ int nt_run_misc_nim_tests(nifti_image * nim)
 
    nt_test_dmat44_quatern(nim);
 
+   /* 2026.12.19  An extension copy can fail, so check for NULL before
+    * comparing the two images. */
    nim_copy = nifti_copy_nim_info(nim);
    if( !nim_copy ) return 1;
    ival = diff_nims(nim, nim_copy, 1);

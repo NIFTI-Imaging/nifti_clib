@@ -54,6 +54,8 @@ static void *test_realloc(void *ptr, size_t size)
 #undef znzseek
 #undef znzwrite
 
+/* 2026.12.19  Check the largest valid extension and the first invalid
+ * one without allocating the payload, so the test can run on small hosts. */
 static int test_limits(void)
 {
    nifti_image nim = { 0 }, dest = { 0 };
@@ -100,6 +102,8 @@ static int test_limits(void)
    return 0;
 }
 
+/* 2026.12.19  Count writes and closes to catch cases where a failed
+ * seek or header close still lets the writer proceed to voxel data. */
 static int test_failures(const char *name, int paired)
 {
    int64_t dims[8] = { 3, 4, 1, 1 };

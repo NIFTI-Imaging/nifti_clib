@@ -51,7 +51,8 @@ if(NIFTI_BUILD_TESTING AND NIFTI_BUILD_APPLICATIONS)
   add_test(NAME ${NIFTI_PACKAGE_PREFIX}nifti2_test_sizes
            COMMAND ${NIFTI_PACKAGE_PREFIX}nifti2_test_sizes)
 
-  # Compile a private copy of nifti2_io.c for portable failure injection.
+  # 2026.12.19  Compile a private copy of nifti2_io.c so tests can
+  # inject I/O failures without adding hooks to the public library.
   add_executable(${NIFTI_PACKAGE_PREFIX}nifti2_test_io nifti2_test_io.c)
   target_link_libraries(${NIFTI_PACKAGE_PREFIX}nifti2_test_io PRIVATE
                         ${NIFTI_PACKAGE_PREFIX}znz ${NIFTI_SYSTEM_MATH_LIB})

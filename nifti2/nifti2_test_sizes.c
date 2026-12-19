@@ -91,7 +91,7 @@ static int test_extension_sizes(const char *fname)
    nifti_set_iname_offset(&image, 2);
    CHECK(image.iname_offset == 544 + total);
 
-   /* The NIFTI-1 float offset must round up past both extensions.
+   /* 2026.12.19  The NIFTI-1 float offset must round up past both extensions.
     * Reading it back through an int would lose the high bit. */
    image.nifti_type = NIFTI_FTYPE_NIFTI1_1;
    nifti_set_iname_offset(&image, 1);
@@ -161,6 +161,8 @@ static int test_partial_reads(const char *fname)
 
    nim = nifti_image_read(fname, 0);
    CHECK(nim != NULL);
+   /* 2026.12.19  A three-byte voxel cannot be swapped in two-byte
+    * units without carrying part of a component into the next voxel. */
    nim->nbyper = 3;
    CHECK(nifti_read_collapsed_image(nim, collapse, &data) < 0);
    nim->nbyper = 2;
@@ -207,7 +209,8 @@ static int test_partial_reads(const char *fname)
    return 0;
 }
 
-/* 2026.12.19  Exercise both formats with actual padded extension data. */
+/* 2026.12.19  Round-trip extensions across an alignment boundary to
+ * check that padding stays zero and the first voxel is still in place. */
 static int test_round_trip(const char *name, int type)
 {
    int64_t dims[8] = { 3, 2, 1, 1 };
@@ -239,7 +242,8 @@ static int test_round_trip(const char *name, int type)
    return 0;
 }
 
-/* 2026.12.19  Use opposite-endian scalar and complex components. */
+/* 2026.12.19  Use opposite-endian values to catch swapping a complex
+ * voxel as a single unit, which would reverse its two components. */
 static int test_swaps(const char *fname)
 {
    nifti_image nim = { 0 };
@@ -299,7 +303,8 @@ static int test_sparse(const char *fname)
 
 #ifndef _WIN32
    if( sizeof(znz_off_t) < 8 || sizeof(long) < 8 ){
-      /* A narrow backend must reject the seek before it wraps to 1. */
+      /* 2026.12.19  A narrow backend must reject the seek before it
+       * wraps to byte 1 and returns a plausible but incorrect value. */
       nim = nifti_make_new_nim(NULL, DT_UINT8, 0);
       CHECK(nim && nifti_set_filenames(nim, fname, 0, 1) == 0);
       nim->iname_offset = four+1;
@@ -316,6 +321,8 @@ static int test_sparse(const char *fname)
    free(hdr);
 #ifdef _WIN32
    {
+      /* 2026.12.19  Request sparse storage explicitly on Windows to
+       * avoid allocating 4 GiB for a few test values. */
       DWORD returned;
       HANDLE handle = (HANDLE)_get_osfhandle(_fileno(fp->nzfptr));
       if( !DeviceIoControl(handle, FSCTL_SET_SPARSE, NULL, 0, NULL, 0,

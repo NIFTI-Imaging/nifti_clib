@@ -574,7 +574,8 @@ static int nifti_valid_offset(int64_t offset, int compressed)
 #endif
 }
 
-/* fseek returns zero on success, gzseek returns the new position. */
+/* 2026.12.19  fseek returns zero on success, gzseek the new position.
+ * Check both the return value and the position to catch truncated seeks. */
 static int nifti_seek_to(znzFile fp, int64_t offset)
 {
    if( !fp || !nifti_valid_offset(offset, fp->withz) ) return -1;
@@ -1027,6 +1028,8 @@ static int nifti_load_NBL_bricks( nifti_image * nim , const int64_t * slist,
           /* if we are not looking at the correct sub-brick, scan forward */
           if( fposn != (oposn + isrc*NBL->bsize) ){
              fposn = oposn + isrc*NBL->bsize;
+             /* 2026.12.19  A later brick can cross the seek limit even
+              * when the initial seek to the image data succeeded. */
              if( nifti_seek_to(fp, fposn) < 0 ){
                 fprintf(stderr,"** NIFTI: failed to locate brick %" PRId64
                         " in file '%s'\n",
@@ -3435,6 +3438,8 @@ void old_swap_nifti_header( nifti_1_header *h , int is_nifti )
 int64_t nifti_get_filesize( const char *pathname )
 {
 #ifdef _WIN32
+   /* 2026.12.19  Use the 64-bit file size on Windows so large images
+    * can also be located by counting back from the end of the file. */
    struct _stat64 buf;
 #else
    struct stat buf;
@@ -3457,6 +3462,7 @@ int64_t nifti_get_filesize( const char *pathname )
 
    if( pathname == NULL || *pathname == '\0' ) return -1 ;
    fp = znzopen(pathname,"rb",0); if( znz_isnull(fp) ) return -1 ;
+   /* 2026.12.19  A failed seek leaves the position unusable as a size. */
    len = znzseek(fp,0L,SEEK_END) == 0 ? znztell(fp) : -1 ;
    znzclose(fp) ; return len ;
 }
@@ -6016,6 +6022,8 @@ nifti_image *nifti_image_read( const char *hname , int read_data )
       return NULL;
    }
    else if ( rv == 1 ) { /* process special file type */
+      /* 2026.12.19  Ask the ASCII reader to look up the full size
+       * when it cannot fit in the public int argument. */
       nim = nifti_read_ascii_image(fp, hfile,
                    filesize > INT_MAX ? -1 : (int)filesize, read_data);
       znzclose(fp);
@@ -6081,8 +6089,9 @@ nifti_image *nifti_image_read( const char *hname , int read_data )
    }
 
    /**- check for extensions */
-   /* A compressed paired header has no known uncompressed length.
-    * Read its extensions up to EOF, in a separate file from the data. */
+   /* 2026.12.19  Read a compressed paired header up to EOF.  Its
+    * uncompressed length is unknown, so a file size of -1 skips all
+    * extensions.  The voxel data is in a separate file. */
    if( onefile ) remain = nim->iname_offset;
    else          remain = fp->withz ? INT64_MAX : filesize;
 
@@ -6235,6 +6244,8 @@ nifti_image * nifti_read_ascii_image(znzFile fp, const char *fname, int flen,
       fprintf(stderr,"-d %s: have ASCII NIFTI file of size %" PRId64 "\n",
               fname, slen);
 
+   /* 2026.12.19  Keep the full 64-bit length for locating extensions.
+    * Only the text header needs to fit in the small read buffer. */
    remain = slen;
    if( slen > 65530 ) slen = 65530 ;
    sbuf = (char *)calloc(sizeof(char),slen+1) ;
@@ -6349,6 +6360,8 @@ static int nifti_read_extensions( nifti_image *nim, znzFile fp, int64_t remain )
     * read and validation.  At 2 GiB an int can turn negative and cause
     * the reader to skip even a small first extension. */
 
+   /* 2026.12.19  Attach each record to the image as we go so the
+    * caller can free earlier records if a later read or append fails. */
    while( (rv = nifti_read_next_extension(&extn, nim, remain, fp)) > 0 ){
       if( nifti_add_exten_to_list(nim, &extn) < 0 ){
          free(extn.edata);
@@ -6406,6 +6419,9 @@ int nifti_add_extension(nifti_image *nim, const char * data, int len, int ecode)
 {
    nifti1_extension ext;
 
+   /* 2026.12.19  Check room for another entry before allocating data.
+    * A failed fill may leave ext.edata uninitialized, so only free it
+    * if the fill succeeded and the append failed. */
    if( !nim || nim->num_ext < 0 ||
        !nifti_valid_ext_count((int64_t)nim->num_ext + 1) ) return -1;
    if( nifti_fill_extension(&ext, data, len, ecode) ) return -1;
@@ -6589,6 +6605,8 @@ int valid_nifti_extensions(const nifti_image * nim)
 {
    nifti1_extension * ext;
    int                c;
+   /* 2026.12.19  One extension can have both a bad size and missing
+    * data, so the number of errors can exceed INT_MAX. */
    int64_t            errs;
 
    if( !nim || !nifti_valid_ext_count(nim->num_ext) ||
@@ -6793,8 +6811,8 @@ static znzFile nifti_image_load_prep( nifti_image *nim )
       return NULL;
    }
 
-   /* All image readers consume whole voxels.  Each must contain
-    * an integral number of swap units (two for complex data). */
+   /* 2026.12.19  Reject partial swap units in whole-voxel reads so
+    * a component cannot straddle two independently swapped buffers. */
    if( nim->byteorder != nifti_short_order() && nim->swapsize > 1 &&
        nim->nbyper % nim->swapsize ) return NULL;
 
@@ -7084,6 +7102,8 @@ int nifti_free_extensions( nifti_image *nim )
 {
    int c ;
    if( nim == NULL ) return -1;
+   /* 2026.12.19  Free the list even if the first copy failed before
+    * we could count any completed extensions. */
    if( !nifti_valid_ext_count(nim->num_ext) ) return -1;
    if( nim->ext_list ){
       for( c = 0; c < nim->num_ext; c++ )
@@ -7908,8 +7928,8 @@ void nifti_set_iname_offset(nifti_image *nim, int nifti_ver)
        offset = nifti_extension_size(nim) + hsize + 4;
        /* be sure offset is aligned to a 16 byte boundary */
        if ( ( offset % 16 ) != 0 )  offset = ((offset + 0xf) & ~0xf);
-       /* At large offsets a NIFTI-1 float can round into the last
-        * extension.  Pad up to a representable position if necessary. */
+       /* 2026.12.19  Round up to a representable NIFTI-1 float offset
+        * so the header cannot point into the last extension. */
        if( nifti_ver != 2 ){
           float pos = (float)offset;
           if( (int64_t)pos < offset ) pos = nextafterf(pos, FLT_MAX);
@@ -8044,6 +8064,8 @@ static int nifti_image_write_engine(nifti_image *nim, int write_opts,
       return nifti_write_ascii_engine(nim,NBL,opts,write_data,leave_open,imgfile);
    }
 
+   /* 2026.12.19  Validate the list before computing the data offset.
+    * Dropping invalid extensions later would leave a stale offset. */
    if( nim->num_ext && !valid_nifti_extensions(nim) )
       ERREX("invalid extension list");
 
@@ -8141,6 +8163,8 @@ static int nifti_image_write_engine(nifti_image *nim, int write_opts,
       }
    }
 
+   /* 2026.12.19  Stop before writing voxels if the final seek failed.
+    * Both the image and brick writers must report the failure. */
    if( nifti_seek_to(fp, nim->iname_offset) < 0 ){
       LNI_FERR(func,"failed to seek to image data",nim->fname);
       goto failure;
@@ -8152,8 +8176,8 @@ static int nifti_image_write_engine(nifti_image *nim, int write_opts,
    return znzclose(fp) != 0;
 
 failure:
-   /* Leave a borrowed stream open if requested.  A separately opened
-    * header always belongs to this function. */
+   /* 2026.12.19  Close a separately opened header on error, but leave
+    * a borrowed stream open when the caller requested it. */
    if( !leave_open || fp != *imgfile ) (void)znzclose(fp);
    *imgfile = NULL;
    return 1;
@@ -8320,6 +8344,8 @@ nifti_image * nifti_copy_nim_info(const nifti_image * src)
   dest->num_ext = 0;
   dest->ext_list = NULL;
   dest->data = NULL;
+  /* 2026.12.19  Discard an incomplete copy so callers cannot silently
+   * lose metadata when an extension allocation fails. */
   if( nifti_copy_extensions(dest, src) ){
      nifti_image_free(dest);
      return NULL;
@@ -9437,6 +9463,8 @@ int64_t nifti_read_subregion_image( nifti_image * nim,
                 (m * strides[2]) +
                 (n * strides[1]) +
                 (si[0] * strides[0]);
+              /* 2026.12.19  Verify each row offset so a truncated
+               * seek cannot silently return a different subregion. */
               if( nifti_seek_to(fp, offset) < 0 ){
                 if( !*data ) free(buffer);
                 znzclose(fp);
@@ -9497,7 +9525,8 @@ static int rci_read_data(nifti_image * nim, int64_t * pivots, int64_t * prods,
          return -1;
       }
 
-      /* so just seek and read (prods[0] * nbyper) bytes from the file */
+      /* 2026.12.19  Verify the offset of each contiguous block since
+       * a seek to the wrong slice can still yield a full read. */
       if( nifti_seek_to(fp, base_offset) < 0 ) return -1;
       bytes = prods[0] * nim->nbyper;
       nread = nifti_read_buffer(fp, data, bytes, nim);
