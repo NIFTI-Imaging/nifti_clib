@@ -3,6 +3,8 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <winioctl.h>
+#else
+#include <sys/stat.h>
 #endif
 
 #define CHECK(test) do {                                                  \
@@ -99,6 +101,16 @@ static int test_extension_sizes(const char *fname)
    nifti_image_free(nim);
    hdr1->vox_offset = -(float)INT64_MIN;
    CHECK(!nifti_convert_n1hdr2nim(*hdr1, NULL));
+   hdr1->vox_offset = NAN;
+   CHECK(!nifti_convert_n1hdr2nim(*hdr1, NULL));
+   hdr1->magic[1] = 'i';
+   nim = nifti_convert_n1hdr2nim(*hdr1, NULL);
+   CHECK(nim && nim->iname_offset == 0);
+   nifti_image_free(nim);
+   hdr1->vox_offset = 32;
+   nim = nifti_convert_n1hdr2nim(*hdr1, NULL);
+   CHECK(nim && nim->iname_offset == 32);
+   nifti_image_free(nim);
    free(hdr1);
 
    /* Test the first record without writing the full 2 GiB extension area. */
@@ -117,6 +129,73 @@ static int test_extension_sizes(const char *fname)
    CHECK(nim != NULL && nim->num_ext == 1);
    CHECK(nim->ext_list[0].esize == 16);
    CHECK(nim->ext_list[0].ecode == NIFTI_ECODE_COMMENT);
+   nifti_image_free(nim);
+   return 0;
+}
+
+/* The first extension is complete, but only the second header is present. */
+static int test_short_extension(const char *fname, const char *iname)
+{
+   nifti_2_header *hdr = nifti_make_new_n2_header(NULL, DT_UINT8);
+   nifti1_extender extender = { { 1, 0, 0, 0 } };
+   int32_t record[4] = { 16, NIFTI_ECODE_COMMENT, 0, 0 };
+   nifti_brick_list list = { 0 };
+   nifti_image *nim;
+   znzFile fp;
+
+   CHECK(hdr != NULL);
+   if( iname ){
+      hdr->magic[1] = 'i';
+      fp = znzopen(iname, "wb", 1);
+      CHECK(fp && znzwrite("x", 1, 1, fp) == 1);
+      CHECK(znzclose(fp) == 0);
+   } else
+      hdr->vox_offset = sizeof(*hdr) + sizeof(extender) + 2*sizeof(record);
+
+   fp = znzopen(fname, "wb", nifti_is_gzfile(fname));
+   CHECK(fp && znzwrite(hdr, sizeof(*hdr), 1, fp) == 1);
+   CHECK(znzwrite(&extender, sizeof(extender), 1, fp) == 1);
+   CHECK(znzwrite(record, sizeof(record), 1, fp) == 1);
+   CHECK(znzwrite(record, 8, 1, fp) == 1);
+   CHECK(znzclose(fp) == 0);
+   free(hdr);
+
+   nim = nifti_image_read(fname, 0);
+   CHECK(nim && !nim->num_ext && !nim->ext_list && !nim->data);
+   nifti_image_free(nim);
+   if( iname ){
+      nim = nifti_image_read_bricks(fname, 0, NULL, &list);
+      CHECK(nim && !nim->num_ext && !nim->ext_list);
+      CHECK(list.nbricks == 1 && *(char *)list.bricks[0] == 'x');
+      nifti_free_NBL(&list);
+      nifti_image_free(nim);
+      remove(iname);
+   } else
+      CHECK(!nifti_image_read(fname, 1));  /* missing voxel */
+   remove(fname);
+   return 0;
+}
+
+static int test_repeated_brick(const char *fname)
+{
+   int64_t dims[8] = { 3, 2, 3, 4 }, indices[2] = { 0, 0 };
+   nifti_brick_list list = { 0 };
+   nifti_image *nim = nifti_make_new_nim(dims, DT_UINT8, 1);
+
+   CHECK(nim && nifti_set_filenames(nim, fname, 0, 1) == 0);
+   nim->dt = nim->pixdim[4] = 0;
+   nim->dim[1] = 1;  /* stale array, nx still describes the buffer */
+   memset(nim->data, 42, 24);
+   CHECK(nifti_image_write_status(nim) == 0);
+   CHECK(nim->dim[1] == 1);
+   nifti_image_free(nim);
+
+   nim = nifti_image_read_bricks(fname, 2, indices, &list);
+   CHECK(nim && nim->ndim == 4 && nim->nt == 2 && nim->nvox == 48);
+   CHECK(nim->dt == 1 && nim->pixdim[4] == 1);
+   CHECK(list.nbricks == 2 && list.bsize == 24);
+   CHECK(memcmp(list.bricks[0], list.bricks[1], 24) == 0);
+   nifti_free_NBL(&list);
    nifti_image_free(nim);
    return 0;
 }
@@ -225,6 +304,18 @@ static int test_round_trip(const char *name, int type)
       for( i = len; i < ext->esize - 8; i++ ) CHECK(ext->edata[i] == 0);
    }
    nifti_image_free(copy);
+
+   /* Omit a malformed list before placing voxels.  Leave the caller's
+    * extensions intact so they can still be corrected or freed. */
+   nim->ext_list[1].esize = 15;
+   CHECK(nifti_image_write_bricks_status(nim, &list) == 0);
+   CHECK(nim->num_ext == 3 && nim->ext_list[1].esize == 15);
+   copy = nifti_image_read(nim->fname, 1);
+   CHECK(copy && !copy->num_ext && !copy->ext_list);
+   CHECK(memcmp(copy->data, values, sizeof(values)) == 0);
+   if( type == NIFTI_FTYPE_NIFTI1_1 ) CHECK(copy->iname_offset == 352);
+   if( type == NIFTI_FTYPE_NIFTI2_1 ) CHECK(copy->iname_offset == 544);
+   nifti_image_free(copy);
    remove(nim->fname);
    remove(nim->iname);
    nifti_image_free(nim);
@@ -317,6 +408,22 @@ static int test_sparse(const char *fname)
          return 0;
       }
    }
+#else
+   {
+      /* Probe a small hole on the actual test volume before seeking 4 GiB.
+       * st_blocks counts 512-byte units, independent of the block size. */
+      struct stat st;
+      const int probe = 1024*1024;
+      CHECK(znzseek(fp, probe, SEEK_SET) == 0);
+      CHECK(nifti_write_buffer(fp, values, 1) == 1);
+      CHECK(fflush(fp->nzfptr) == 0);
+      if( stat(fname, &st) != 0 || st.st_blocks <= 0 ||
+          st.st_blocks >= probe/512/2 ){
+         fprintf(stderr,"skipping large offsets, sparse storage unconfirmed\n");
+         CHECK(znzclose(fp) == 0);
+         return 0;
+      }
+   }
 #endif
    for( i = 0; i < 4; i++ ){
       CHECK(znzseek(fp, pos[i], SEEK_SET) == 0 && znztell(fp) == pos[i]);
@@ -351,6 +458,9 @@ int main(void)
 
    if( test_image_sizes() ) return 1;
    rv = test_extension_sizes(fname);
+   if( !rv ) rv = test_short_extension(fname, NULL);
+   if( !rv ) rv = test_short_extension("short.hdr.gz", "short.img.gz");
+   if( !rv ) rv = test_repeated_brick(fname);
    if( !rv ) rv = test_partial_reads(fname);
    if( !rv ) rv = test_swaps(fname);
    if( !rv ) rv = test_sparse(fname);

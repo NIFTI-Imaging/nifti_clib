@@ -57,6 +57,7 @@ static void *test_realloc(void *ptr, size_t size)
 static int test_limits(void)
 {
    nifti_image nim = { 0 }, dest = { 0 };
+   nifti_image *copy;
    nifti1_extension *saved;
    int code = NIFTI_ECODE_COMMENT;
    int64_t count = (int64_t)INT_MAX + 1;
@@ -90,13 +91,30 @@ static int test_limits(void)
    nim.ext_list[1].esize = INT_MAX;
    CHECK(nifti_copy_extensions(&dest, &nim) < 0);
    CHECK(!dest.ext_list && !dest.num_ext);
-   CHECK(!nifti_copy_nim_info(&nim));
+   copy = nifti_copy_nim_info(&nim);
+   CHECK(copy && !copy->num_ext && !copy->ext_list && !copy->data);
+   CHECK(copy->datatype == nim.datatype);
+   nifti_image_free(copy);
    CHECK(nim.ext_list[0].edata[0] == 'a');
    nim.ext_list[1].esize = 16;
    CHECK(nifti_copy_extensions(&dest, &nim) == 0);
    CHECK(dest.num_ext == 2 && dest.ext_list[1].edata != nim.ext_list[1].edata);
    nifti_free_extensions(&dest);
    nifti_free_extensions(&nim);
+   return 0;
+}
+
+/* Losing the second extension must leave the voxels intact. */
+static int test_extension_alloc_failure(nifti_image *nim)
+{
+   nifti_image *copy;
+
+   fail_alloc = 2;
+   copy = nifti_image_read(nim->fname, 1);
+   CHECK(copy && !fail_alloc && !copy->num_ext && !copy->ext_list);
+   CHECK(copy->data && nifti_get_volsize(copy) == nifti_get_volsize(nim));
+   CHECK(memcmp(copy->data, nim->data, nifti_get_volsize(nim)) == 0);
+   nifti_image_free(copy);
    return 0;
 }
 
@@ -162,6 +180,11 @@ static int test_failures(const char *name, int paired)
    fail_seek = 1;
    CHECK(!nifti_image_write_hdr_img2(nim, 3, "wb", fp, &list));
    CHECK(znzclose(fp) == 0);
+   /* Without leave_open the writer closes the borrowed file on error. */
+   closes = 0;
+   fp = znzopen(nim->iname, "wb", nifti_is_gzfile(nim->iname));
+   CHECK(fp && !nifti_image_write_hdr_img2(nim, 1, "wb", fp, &list));
+   CHECK(closes == paired + 1);
    fail_seek = 0;
 
    CHECK(nifti_add_extension(nim, "a", 1, NIFTI_ECODE_COMMENT) == 0);
@@ -182,11 +205,15 @@ static int test_failures(const char *name, int paired)
       nim->nx = nim->dim[1] = 4;
       nim->nt = nim->dim[4] = 1;
    }
-   fail_alloc = 2;  /* fail to append the second extension */
-   CHECK(!nifti_image_read(nim->fname, 0) && !fail_alloc);
+   CHECK(test_extension_alloc_failure(nim) == 0);
 
    if( !paired ){
       int64_t original = nifti_get_filesize(nim->fname);
+      /* A stale voxel count must not extend a single-buffer write. */
+      nim->nvox++;
+      writes = 0;
+      CHECK(nifti_image_write_status(nim) != 0 && !writes);
+      CHECK(nifti_get_filesize(nim->fname) == original);
       /* The voxel count fits, but adding the header does not. */
       nim->nx = nim->dim[1] = nim->nvox = list.bsize = INT64_MAX - 543;
       writes = 0;
@@ -214,6 +241,11 @@ int main(void)
    closes = 0;
    fail_close = 1;
    CHECK(nifti_image_write_status(nim) != 0 && closes == 1);
+   fail_close = 0;
+   CHECK(nifti_add_extension(nim, "a", 1, NIFTI_ECODE_COMMENT) == 0);
+   CHECK(nifti_add_extension(nim, "b", 1, NIFTI_ECODE_COMMENT) == 0);
+   CHECK(nifti_image_write_status(nim) == 0);
+   CHECK(test_extension_alloc_failure(nim) == 0);
    remove(nim->fname);
    nifti_image_free(nim);
    return 0;

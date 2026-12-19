@@ -1737,7 +1737,8 @@ int use_full(void)
    "\n"
    "       This action option is used the same way that '-mod_hdr' is used,\n"
    "       except that the fields in question are from the nifti_image\n"
-   "       structure.\n"
+   "       structure. Reducing ndim in a binary image preserves the voxel\n"
+   "       bytes, but readers only see the dimensions in the new header.\n"
    "\n");
    printf(
    "    -strip_extras     : remove extensions and descriptions from datasets\n"
@@ -3674,7 +3675,8 @@ int act_swap_hdrs( nt_opts * opts )
 int act_mod_nims( nt_opts * opts )
 {
    nifti_image    * nim;         /* for reading/writing entire datasets */
-   int              filec;
+   int              filec, num_ext;
+   int64_t          bytes;
    char             func[] = { "act_mod_nims" };
 
    if( g_debug > 2 )
@@ -3691,9 +3693,18 @@ int act_mod_nims( nt_opts * opts )
          fprintf(stderr,"-d modifying %d fields from '%s' image\n",
                  opts->flist.len, opts->infiles.list[filec]);
 
-      /* okay, let's actually trash the data fields */
-      if( modify_all_fields(nim, opts, g_nim2_fields, NT_NIM_NUM_FIELDS) )
-      {
+      /* Editing fields does not resize the loaded data or extension list. */
+      bytes = nifti_get_volsize(nim);
+      num_ext = nim->num_ext;
+      if( modify_all_fields(nim, opts, g_nim2_fields, NT_NIM_NUM_FIELDS) ){
+         nim->num_ext = num_ext;
+         nifti_image_free(nim);
+         return 1;
+      }
+      if( nim->num_ext != num_ext || nifti_get_volsize(nim) > bytes ){
+         fprintf(stderr,"** -mod_nim cannot resize the extension list "
+                        "or increase the data buffer\n");
+         nim->num_ext = num_ext;
          nifti_image_free(nim);
          return 1;
       }
@@ -6996,7 +7007,7 @@ int nt_run_misc_nim_tests(nifti_image * nim)
 
    nt_test_dmat44_quatern(nim);
 
-   /* Copying extensions can fail. */
+   /* Allocating the copy can fail. */
    nim_copy = nifti_copy_nim_info(nim);
    if( !nim_copy ) return 1;
    ival = diff_nims(nim, nim_copy, 1);
