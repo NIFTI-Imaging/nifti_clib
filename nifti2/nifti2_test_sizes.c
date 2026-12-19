@@ -1,5 +1,4 @@
-/* 2026.12.19  Test large image sizes with headers alone so the tests
- * can run on machines with less memory than the images describe. */
+/* Test large image sizes without allocating the voxel data. */
 #include "nifti2_io.h"
 #ifdef _WIN32
 #include <windows.h>
@@ -28,13 +27,12 @@ static int test_image_sizes(void)
    CHECK(nim->nvox == nvox);
    CHECK(nifti_get_volsize(nim) == 2 * nvox);
 
-   /* 2026.12.19  Unused dimensions can contain stale values.  They
-    * must not change the size of the three-dimensional image. */
+   /* Ignore stale lengths in unused dimensions. */
    nim->dim[4] = INT64_MAX;
    CHECK(nifti_update_dims_from_array(nim) == 0);
    CHECK(nim->nvox == nvox && nim->nt == 1);
 
-   /* 2026.12.19  A failed update must leave the previous counts intact. */
+   /* A failed update must preserve the previous counts. */
    nim->dim[1] = INT64_MAX;
    CHECK(nifti_update_dims_from_array(nim) != 0);
    CHECK(nim->nx == dims[1] && nim->nvox == nvox);
@@ -46,8 +44,7 @@ static int test_image_sizes(void)
    CHECK(nifti_get_volsize(nim) == -1);
    nifti_image_free(nim);
 
-   /* 2026.12.19  Check both kinds of overflow.  With one row the
-    * voxels fit but the bytes do not.  Two rows overflow both counts. */
+   /* One row overflows the byte count.  Two also overflow the voxel count. */
    hdr->dim[1] = INT64_MAX;
    hdr->dim[2] = 1;
    CHECK(!nifti_hdr2_looks_good(hdr));
@@ -82,8 +79,7 @@ static int test_extension_sizes(const char *fname)
    nifti_image *nim;
    FILE *fp;
 
-   /* 2026.12.19  Two 1 GiB extensions overflow a signed 32-bit sum.
-    * Computing the voxel offset only needs their sizes. */
+   /* Two 1 GiB extensions overflow a signed 32-bit sum. */
    image.nifti_type = NIFTI_FTYPE_NIFTI2_1;
    image.ext_list = list;
    image.num_ext = 2;
@@ -91,8 +87,7 @@ static int test_extension_sizes(const char *fname)
    nifti_set_iname_offset(&image, 2);
    CHECK(image.iname_offset == 544 + total);
 
-   /* 2026.12.19  The NIFTI-1 float offset must round up past both extensions.
-    * Reading it back through an int would lose the high bit. */
+   /* Round up past both extensions and read back the full offset. */
    image.nifti_type = NIFTI_FTYPE_NIFTI1_1;
    nifti_set_iname_offset(&image, 1);
    CHECK(image.iname_offset == total + 512);
@@ -106,8 +101,7 @@ static int test_extension_sizes(const char *fname)
    CHECK(!nifti_convert_n1hdr2nim(*hdr1, NULL));
    free(hdr1);
 
-   /* 2026.12.19  A header-only read lets us check the first record
-    * in a large extension area without writing the entire 2 GiB. */
+   /* Test the first record without writing the full 2 GiB extension area. */
    hdr = nifti_make_new_n2_header(NULL, DT_UINT8);
    CHECK(hdr != NULL);
    hdr->vox_offset = 544 + total;
@@ -144,8 +138,7 @@ static int test_partial_reads(const char *fname)
    int32_t extender = 0;
    FILE *fp;
 
-   /* 2026.12.19  Write the opposite byte order so both partial read
-    * paths have to swap the selected values. */
+   /* Force both partial read paths to swap the selected values. */
    hdr = nifti_make_new_n2_header(dims, DT_INT16);
    CHECK(hdr != NULL);
    hdr->vox_offset = sizeof(*hdr) + sizeof(extender);
@@ -161,8 +154,7 @@ static int test_partial_reads(const char *fname)
 
    nim = nifti_image_read(fname, 0);
    CHECK(nim != NULL);
-   /* 2026.12.19  A three-byte voxel cannot be swapped in two-byte
-    * units without carrying part of a component into the next voxel. */
+   /* A three-byte voxel cannot hold whole two-byte swap units. */
    nim->nbyper = 3;
    CHECK(nifti_read_collapsed_image(nim, collapse, &data) < 0);
    nim->nbyper = 2;
@@ -189,8 +181,7 @@ static int test_partial_reads(const char *fname)
    CHECK(nifti_read_collapsed_image(nim, collapse, &data) < 0);
    CHECK(data == buffer);
 
-   /* 2026.12.19  The same brick may occur twice in a selection.
-    * Reject a list whose combined byte count would overflow. */
+   /* Repeating a brick can overflow the selection size. */
    nim->iname_offset = 544;
    nim->nx = nim->dim[1] = INT64_MAX / 12;
    nim->nvox = nim->nx * nim->ny * nim->nz;
@@ -198,8 +189,7 @@ static int test_partial_reads(const char *fname)
    CHECK(nifti_image_load_bricks(nim, 2, bricks, &list) < 0);
    CHECK(list.bricks == NULL);
 
-   /* 2026.12.19  A size error must be caught before the original
-    * file is opened for writing and its contents are lost. */
+   /* A size error must leave the original file intact. */
    nim->nx = nim->dim[1] = INT64_MAX;
    nim->data = buffer;
    CHECK(nifti_image_write_status(nim) != 0);
@@ -209,8 +199,7 @@ static int test_partial_reads(const char *fname)
    return 0;
 }
 
-/* 2026.12.19  Round-trip extensions across an alignment boundary to
- * check that padding stays zero and the first voxel is still in place. */
+/* Check zero padding and voxel placement across an alignment boundary. */
 static int test_round_trip(const char *name, int type)
 {
    int64_t dims[8] = { 3, 2, 1, 1 };
@@ -242,8 +231,7 @@ static int test_round_trip(const char *name, int type)
    return 0;
 }
 
-/* 2026.12.19  Use opposite-endian values to catch swapping a complex
- * voxel as a single unit, which would reverse its two components. */
+/* Swapping a complex voxel as one unit reverses its components. */
 static int test_swaps(const char *fname)
 {
    nifti_image nim = { 0 };
@@ -284,8 +272,7 @@ static int test_swaps(const char *fname)
    return 0;
 }
 
-/* 2026.12.19  Write only four bytes of voxel data.  Select one-byte
- * bricks across both boundaries, including a repeated selection. */
+/* Select and repeat one-byte bricks on both sides of 2 and 4 GiB. */
 static int test_sparse(const char *fname)
 {
    int64_t two = INT64_C(1)<<31, four = two*2;
@@ -303,8 +290,7 @@ static int test_sparse(const char *fname)
 
 #ifndef _WIN32
    if( sizeof(znz_off_t) < 8 || sizeof(long) < 8 ){
-      /* 2026.12.19  A narrow backend must reject the seek before it
-       * wraps to byte 1 and returns a plausible but incorrect value. */
+      /* Reject offsets that would wrap to byte 1. */
       nim = nifti_make_new_nim(NULL, DT_UINT8, 0);
       CHECK(nim && nifti_set_filenames(nim, fname, 0, 1) == 0);
       nim->iname_offset = four+1;
@@ -321,8 +307,7 @@ static int test_sparse(const char *fname)
    free(hdr);
 #ifdef _WIN32
    {
-      /* 2026.12.19  Request sparse storage explicitly on Windows to
-       * avoid allocating 4 GiB for a few test values. */
+      /* Request sparse storage to avoid allocating 4 GiB on Windows. */
       DWORD returned;
       HANDLE handle = (HANDLE)_get_osfhandle(_fileno(fp->nzfptr));
       if( !DeviceIoControl(handle, FSCTL_SET_SPARSE, NULL, 0, NULL, 0,

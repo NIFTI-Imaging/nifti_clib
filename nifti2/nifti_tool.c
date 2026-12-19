@@ -322,8 +322,7 @@ int main( int argc, char * argv[] )
    FREE_RETURN(0);
 }
 
-/* 2026.12.19  Unlike atoll, strtoimax lets us reject an out-of-range
- * dimension or index before it changes the requested selection. */
+/* Unlike atoll, strtoimax reports out-of-range indices and dimensions. */
 static int parse_dim_value(const char *str, int64_t *value)
 {
    char *end;
@@ -2366,8 +2365,7 @@ static char * read_file_text(const char * filename, int * length)
 
    /* allocate the bytes, and fill them with the file contents */
 
-   /* 2026.12.19  Leave room for a terminator since the debug display
-    * prints the extension as text.  Only the file bytes go into the image. */
+   /* Reserve a terminator for debug output only. */
    text = (char *)malloc((size_t)len64 + 1);
    if( !text ) {
       fprintf(stderr,"** RFT: failed to allocate %" PRId64 " bytes\n", len64);
@@ -4007,8 +4005,7 @@ int modify_field(void * basep, field_s * field, const char * data)
          case NT_DT_STRING:
          {
             char * dest = (char *)basep + field->offset;
-            /* 2026.12.19  strncpy already pads a short field with zeros.
-             * This avoids narrowing the input length to an int. */
+            /* strncpy already zero-pads short fields. */
             strncpy(dest, data, field->len);
          }
          break;
@@ -4068,8 +4065,7 @@ static int convert_datatype(nifti_image * nim, nifti_brick_list * NBL,
       return 0;
    }
 
-   /* 2026.12.19  A wider datatype may overflow the byte count even
-    * when the original image and each of its bricks fit. */
+   /* A wider datatype can push the byte count past INT64_MAX. */
    nifti_datatype_sizes(new_type, &nbyper, NULL);
    if( nbyper <= 0 || nim->nvox > INT64_MAX / nbyper ){
       fprintf(stderr,"** invalid voxel size or converted image too large\n");
@@ -5904,8 +5900,7 @@ int fill_nim2_field_array( field_s * nim_fields )
 
    errs = 0;
 
-   /* 2026.12.19  Match the width of nifti2_image.ndim so field access
-    * uses the entire value on either byte order. */
+   /* Match the width of ndim on either byte order. */
    NT_SFILL(nim, nif, DT_INT64,             ndim,  1, rv);  errs += rv;
    NT_SFILL(nim, nif, DT_INT64,               nx,  1, rv);  errs += rv;
    NT_SFILL(nim, nif, DT_INT64,               ny,  1, rv);  errs += rv;
@@ -6713,8 +6708,7 @@ int act_disp_ci( nt_opts * opts )
 
    for( filenum = 0; filenum < opts->infiles.len; filenum++ )
    {
-      /* 2026.12.19  The next file may have more values or a larger
-       * datatype.  Let the reader size a buffer for each selection. */
+      /* Each file may need a different buffer size. */
       void *data = NULL;
 
       err = 0;
@@ -6763,8 +6757,7 @@ int act_disp_ci( nt_opts * opts )
          fprintf(stdout,")\n");
       }
 
-      /* 2026.12.19  A collapsed image can contain more than INT_MAX
-       * values.  Keep the count in 64 bits through the display loop. */
+      /* A collapsed image can contain more than INT_MAX values. */
       disp_raw_data(data, nim->datatype, len64 / nim->nbyper, space, 1);
       free(data);
       nifti_image_free(nim);
@@ -6895,8 +6888,7 @@ int clear_float_zeros( char * str )
    return 0;
 }
 
-/* 2026.12.19  A brick index can exceed INT_MAX even when only one
- * brick is selected.  Use the full volume count when resolving '$'. */
+/* Resolve '$' using the full volume count even for a single brick. */
 static int64_t num_volumes(const nifti_image *nim)
 {
    int64_t nvols = 1;
@@ -7004,8 +6996,7 @@ int nt_run_misc_nim_tests(nifti_image * nim)
 
    nt_test_dmat44_quatern(nim);
 
-   /* 2026.12.19  An extension copy can fail, so check for NULL before
-    * comparing the two images. */
+   /* Copying extensions can fail. */
    nim_copy = nifti_copy_nim_info(nim);
    if( !nim_copy ) return 1;
    ival = diff_nims(nim, nim_copy, 1);
@@ -7193,8 +7184,7 @@ int act_cbl( nt_opts * opts )
    nvols = num_volumes(nim);
    nifti_image_free(nim);             /* throw away, will re-load */
 
-   /* 2026.12.19  The brick loader returns an int.  Avoid expanding
-    * the default list if the loader cannot report that many bricks. */
+   /* The brick loader must return the selected count as an int. */
    if( nvols > INT_MAX && !strcmp(selstr, "[0..$]") ){
       fprintf(stderr,"** -cbl: select at most %d of %" PRId64 " bricks\n",
               INT_MAX, nvols);
@@ -7646,9 +7636,8 @@ nifti_image * nt_read_bricks(nt_opts * opts, char * fname, int64_t len,
         return NULL;
     }
 
-    /* 2026.12.19  Use the validated image size to get the bytes per
-     * brick.  The unused spatial dimensions can be zero in a 1D or
-     * 2D image, and the selection can repeat a brick. */
+    /* Derive brick size from the image size since unused dimensions
+     * can be zero.  Repeated bricks can enlarge the selection. */
     nvols = num_volumes(nim);
     if( nvols <= 0 || len <= 0 ){
         nifti_image_free(nim);
@@ -7662,11 +7651,9 @@ nifti_image * nt_read_bricks(nt_opts * opts, char * fname, int64_t len,
         return NULL;
     }
 
-    /* 2026.12.19  A subset of MAKE_IM must describe the selected
-     * bricks in the output header, just as a file-backed selection does. */
+    /* Update the MAKE_IM header to match the selected bricks. */
     if( len != nvols ){
-        /* 2026.12.19  MAKE_IM leaves unused spacings at zero.  Repeating
-         * a brick can bring a 1D, 2D or 3D image up to four dimensions. */
+        /* Repeated bricks can activate dimensions with zero spacing. */
         for( c = nim->ndim + 1; c <= 4; c++ )
             nim->pixdim[c] = 1.0;
         nim->dim[0] = 4;
