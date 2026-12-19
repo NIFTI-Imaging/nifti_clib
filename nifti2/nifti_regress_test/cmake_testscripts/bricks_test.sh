@@ -36,8 +36,22 @@ fi
 # check large indices and strides without creating a multi-GiB image.
 small="one-brick-$$.nii"
 large="three-bricks-$$.nii"
-trap 'rm -f "$small" "$large"' EXIT
+repeated="repeated-$$.nii"
+trap 'rm -f "$small" "$large" "$repeated"' EXIT
 "$NT" -quiet -make_im -prefix "$small" || exit 1
+
+# 2026.12.19  Check the header directly since reading it into a nifti_image
+# would replace a zero time step with 1 and hide the error.
+for input in "$small" MAKE_IM; do
+    "$NT" -quiet -cbl -infiles "${input}[0,0]" -prefix "$repeated" || exit 1
+    spacing=$("$NT" -quiet -disp_hdr -field pixdim -infiles "$repeated") || exit 1
+    if ! echo "$spacing" | awk '{exit ($5 != 1)}'; then
+        echo "unexpected pixdim after repeating a volume from $input: $spacing"
+        exit 1
+    fi
+    rm -f "$repeated"
+done
+
 "$NT" -quiet -cbl -new_dim 5 1 1 1 65536 65536 0 0 \
       -infiles 'MAKE_IM[2147483648,0..$(4294967295)]' -prefix "$large" || exit 1
 

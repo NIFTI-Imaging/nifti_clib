@@ -7662,6 +7662,10 @@ nifti_image * nt_read_bricks(nt_opts * opts, char * fname, int64_t len,
     /* 2026.12.19  A subset of MAKE_IM must describe the selected
      * bricks in the output header, just as a file-backed selection does. */
     if( len != nvols ){
+        /* 2026.12.19  MAKE_IM leaves unused spacings at zero.  Repeating
+         * a brick can bring a 1D, 2D or 3D image up to four dimensions. */
+        for( c = nim->ndim + 1; c <= 4; c++ )
+            nim->pixdim[c] = 1.0;
         nim->dim[0] = 4;
         nim->dim[4] = len;
         if( nifti_update_dims_from_array(nim) ){

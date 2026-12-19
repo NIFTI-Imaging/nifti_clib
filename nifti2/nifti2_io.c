@@ -724,6 +724,13 @@ static void update_nifti_image_for_brick_list( nifti_image * nim ,
              nim->nx, nim->ny, nim->nz, nim->nt, nim->nu, nim->nv, nim->nw);
    }
 
+   /* 2026.12.19  Repeating a single volume can make the time axis
+    * active.  Give it a positive spacing if none was supplied, leaving
+    * the units alone since we don't know the acquisition time. */
+   if( nbricks > 1 && nim->nt <= 1 &&
+       (nim->dt <= 0.0 || !IS_GOOD_FLOAT(nim->dt)) )
+      nim->dt = nim->pixdim[4] = 1.0;
+
    nim->nt = nbricks;
    nim->nu = nim->nv = nim->nw = 1;
    nim->dim[4] = nbricks;
