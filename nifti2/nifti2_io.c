@@ -539,9 +539,9 @@ static int64_t nifti_checked_mul(int64_t a, int64_t b)
    return a * b;
 }
 
-/* 2026.12.19  On a 32-bit system a valid image size may be truncated
- * when passed to malloc or znz.  Check each buffer so we can still read
- * smaller parts of a large image. */
+/* 2026.12.19  The image size may fit in int64_t but exceed SIZE_MAX.
+ * Check the size of each buffer so we can still read a small part of
+ * an image that is too large to fit in memory all at once. */
 static int nifti_valid_buffer_size(int64_t bytes)
 {
    return bytes >= 0 && (uint64_t)bytes <= SIZE_MAX;
@@ -6775,8 +6775,10 @@ static znzFile nifti_image_load_prep( nifti_image *nim )
      ioff = nim->iname_offset ;          /* means use it directly */
    }
 
-   /**- seek to the appropriate read position */
-   if( znzseek(fp , (long)ioff , SEEK_SET) < 0 ){
+   /* 2026.12.19  A long is only 32 bits even on 64-bit Windows.
+    * Pass the full offset and check where we landed so a truncated
+    * seek cannot leave us reading the wrong voxels. */
+   if( znzseek(fp, ioff, SEEK_SET) < 0 || znztell(fp) != ioff ){
       fprintf(stderr,"** NIFTI: could not seek to offset %" PRId64
                      " in file '%s'\n",
               ioff, nim->iname);
