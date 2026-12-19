@@ -51,6 +51,12 @@ if(NIFTI_BUILD_TESTING AND NIFTI_BUILD_APPLICATIONS)
   add_test(NAME ${NIFTI_PACKAGE_PREFIX}nifti2_test_sizes
            COMMAND ${NIFTI_PACKAGE_PREFIX}nifti2_test_sizes)
 
+  # Compile a private copy of nifti2_io.c for portable failure injection.
+  add_executable(${NIFTI_PACKAGE_PREFIX}nifti2_test_io nifti2_test_io.c)
+  target_link_libraries(${NIFTI_PACKAGE_PREFIX}nifti2_test_io PRIVATE
+                        ${NIFTI_PACKAGE_PREFIX}znz ${NIFTI_SYSTEM_MATH_LIB})
+  add_test(NAME ${NIFTI_PACKAGE_PREFIX}nifti2_test_io
+           COMMAND ${NIFTI_PACKAGE_PREFIX}nifti2_test_io)
 
   # Do all regression tests
   set(TOOL_SUFFIX "") # The suffxi used for this tool "1" for nifti1, and "" for nifti2

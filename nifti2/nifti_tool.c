@@ -7005,6 +7005,7 @@ int nt_run_misc_nim_tests(nifti_image * nim)
    nt_test_dmat44_quatern(nim);
 
    nim_copy = nifti_copy_nim_info(nim);
+   if( !nim_copy ) return 1;
    ival = diff_nims(nim, nim_copy, 1);
    nifti_image_free(nim_copy);
    printf("= diff in nim copy (hopefully 0): %d\n", ival);
