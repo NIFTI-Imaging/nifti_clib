@@ -32,4 +32,22 @@ else
 echo diff succeeded
 fi
 
+# 2026.12.19  Select just a few bricks from 2^32 volumes so we can
+# check large indices and strides without creating a multi-GiB image.
+small="one-brick-$$.nii"
+large="three-bricks-$$.nii"
+trap 'rm -f "$small" "$large"' EXIT
+"$NT" -quiet -make_im -prefix "$small" || exit 1
+"$NT" -quiet -cbl -new_dim 5 1 1 1 65536 65536 0 0 \
+      -infiles 'MAKE_IM[2147483648,0..$(4294967295)]' -prefix "$large" || exit 1
+
+# 2026.12.19  The second selection needs a larger buffer than the first.
+values=$("$NT" -quiet -disp_ci -1 -1 -1 -1 -1 -1 -1 \
+               -infiles "$small" "$large") || exit 1
+if [ "$values" != "0
+0 0 0" ]; then
+    echo "unexpected values from the selected bricks: $values"
+    exit 1
+fi
+
 exit 0
