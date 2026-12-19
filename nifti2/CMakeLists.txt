@@ -46,7 +46,17 @@ if(NIFTI_BUILD_TESTING AND NIFTI_BUILD_APPLICATIONS)
   add_executable(${NIFTI_PACKAGE_PREFIX}clib_02_nifti2 clib_02_nifti2.c)
   target_link_libraries(${NIFTI_PACKAGE_PREFIX}clib_02_nifti2 PUBLIC ${NIFTI_NIFTILIB2_NAME})
 
+  add_executable(${NIFTI_PACKAGE_PREFIX}nifti2_test_sizes nifti2_test_sizes.c)
+  target_link_libraries(${NIFTI_PACKAGE_PREFIX}nifti2_test_sizes PRIVATE ${NIFTI_NIFTILIB2_NAME})
+  add_test(NAME ${NIFTI_PACKAGE_PREFIX}nifti2_test_sizes
+           COMMAND ${NIFTI_PACKAGE_PREFIX}nifti2_test_sizes)
 
+  # Use a private build to inject I/O failures without public test hooks.
+  add_executable(${NIFTI_PACKAGE_PREFIX}nifti2_test_io nifti2_test_io.c)
+  target_link_libraries(${NIFTI_PACKAGE_PREFIX}nifti2_test_io PRIVATE
+                        ${NIFTI_PACKAGE_PREFIX}znz ${NIFTI_SYSTEM_MATH_LIB})
+  add_test(NAME ${NIFTI_PACKAGE_PREFIX}nifti2_test_io
+           COMMAND ${NIFTI_PACKAGE_PREFIX}nifti2_test_io)
 
   # Do all regression tests
   set(TOOL_SUFFIX "") # The suffxi used for this tool "1" for nifti1, and "" for nifti2

@@ -208,6 +208,7 @@ static char g_version[] = "2.13";
 static char g_version_date[] = "February 27, 2022";
 static int  g_debug = 1;
 
+#include <errno.h>
 #include <limits.h>
 #include <string.h>
 #include <stdint.h>
@@ -217,7 +218,7 @@ static int  g_debug = 1;
 
 /* local prototypes */
 static int free_opts_mem(nt_opts * nopt);
-static int num_volumes(nifti_image * nim);
+static int64_t num_volumes(const nifti_image *nim);
 static char * read_file_text(const char * filename, int * length);
 
 
@@ -319,6 +320,20 @@ int main( int argc, char * argv[] )
    if( opts.disp_ana  && ((rv = act_disp_anas(&opts)) != 0) ) FREE_RETURN(rv);
 
    FREE_RETURN(0);
+}
+
+/* Unlike atoll, strtoimax reports out-of-range indices and dimensions. */
+static int parse_dim_value(const char *str, int64_t *value)
+{
+   char *end;
+   intmax_t val;
+
+   if( !isdigit((unsigned char)*str) && strcmp(str, "-1") ) return 1;
+   errno = 0;
+   val = strtoimax(str, &end, 10);
+   if( errno == ERANGE || val > INT64_MAX || *end ) return 1;
+   *value = val;
+   return 0;
 }
 
 /*----------------------------------------------------------------------
@@ -484,12 +499,11 @@ int process_opts( int argc, char * argv[], nt_opts * opts )
          {
             ac++;
             CHECK_NEXT_OPT_MSG(ac,argc,"-cci","7 dimension values are required");
-            if( ! isdigit(argv[ac][0]) && strcmp(argv[ac],"-1") != 0 ){
+            if( parse_dim_value(argv[ac], &opts->ci_dims[index]) ){
                fprintf(stderr,"** -cci param %d (= '%s') is not a valid\n"
                        "   consider: 'nifti_tool -help'\n",index,argv[ac]);
                return -1;
             }
-            opts->ci_dims[index] = atoll(argv[ac]);
          }
 
          opts->cci = 1;
@@ -539,12 +553,11 @@ int process_opts( int argc, char * argv[], nt_opts * opts )
             ac++;
             CHECK_NEXT_OPT_MSG(ac,argc,"-disp_ci",
                                "7 dimension values are required");
-            if( ! isdigit(argv[ac][0]) && strcmp(argv[ac],"-1") != 0 ){
+            if( parse_dim_value(argv[ac], &opts->ci_dims[index]) ){
                fprintf(stderr,"** -disp_ci param %d (= '%s') is not a valid\n"
                        "   consider: 'nifti_tool -help'\n",index,argv[ac]);
                return -1;
             }
-            opts->ci_dims[index] = atoll(argv[ac]);
          }
 
          opts->dci = 1;
@@ -558,12 +571,12 @@ int process_opts( int argc, char * argv[], nt_opts * opts )
          {
             ac++;
             CHECK_NEXT_OPT_MSG(ac,argc,"-dts","i,j,k indices are required\n");
-            if( ! isdigit(argv[ac][0]) ){
+            if( parse_dim_value(argv[ac], &opts->ci_dims[index]) ||
+                opts->ci_dims[index] < 0 ){
                fprintf(stderr,"** -dts param %d (= '%s') is not a number\n"
                        "   consider: 'nifti_tool -help'\n",index,argv[ac]);
                return -1;
             }
-            opts->ci_dims[index] = atoll(argv[ac]);
          }
          /* and fill the rest of the array */
          opts->ci_dims[0] = 0;
@@ -627,12 +640,11 @@ int process_opts( int argc, char * argv[], nt_opts * opts )
          {
             ac++;
             CHECK_NEXT_OPT_MSG(ac,argc,"-new_dim","8 dim values are required");
-            if( ! isdigit(argv[ac][0]) && strcmp(argv[ac],"-1") != 0 ){
+            if( parse_dim_value(argv[ac], &opts->new_dim[index]) ){
                fprintf(stderr,"** -new_dim param %d (= '%s') is not a valid\n"
                        "   consider: 'nifti_tool -help'\n",index,argv[ac]);
                return -1;
             }
-            opts->new_dim[index] = atoll(argv[ac]);
          }
       }
       else if( ! strcmp(argv[ac], "-new_datatype") )
@@ -1725,7 +1737,8 @@ int use_full(void)
    "\n"
    "       This action option is used the same way that '-mod_hdr' is used,\n"
    "       except that the fields in question are from the nifti_image\n"
-   "       structure.\n"
+   "       structure. Reducing ndim in a binary image preserves the voxel\n"
+   "       bytes, but readers only see the dimensions in the new header.\n"
    "\n");
    printf(
    "    -strip_extras     : remove extensions and descriptions from datasets\n"
@@ -2353,7 +2366,8 @@ static char * read_file_text(const char * filename, int * length)
 
    /* allocate the bytes, and fill them with the file contents */
 
-   text = (char *)malloc(len64 * sizeof(char));
+   /* Reserve a terminator for debug output only. */
+   text = (char *)malloc((size_t)len64 + 1);
    if( !text ) {
       fprintf(stderr,"** RFT: failed to allocate %" PRId64 " bytes\n", len64);
       fclose(fp);
@@ -2363,15 +2377,14 @@ static char * read_file_text(const char * filename, int * length)
    bytes = fread(text, sizeof(char), len64, fp);
    fclose(fp); /* in any case */
 
-   if( bytes != len64 ) {
+   if( bytes != (size_t)len64 ) {
       fprintf(stderr,"** RFT: read only %zu of %" PRId64 " bytes from %s\n",
                      bytes, len64, filename);
       free(text);
       return NULL;
    }
 
-   /* success */
-
+   text[bytes] = '\0';
    if( g_debug > 1 ) {
       fprintf(stderr,"++ found extension of length %" PRId64 " in file %s\n",
               len64, filename);
@@ -3662,7 +3675,8 @@ int act_swap_hdrs( nt_opts * opts )
 int act_mod_nims( nt_opts * opts )
 {
    nifti_image    * nim;         /* for reading/writing entire datasets */
-   int              filec;
+   int              filec, num_ext;
+   int64_t          bytes;
    char             func[] = { "act_mod_nims" };
 
    if( g_debug > 2 )
@@ -3679,9 +3693,18 @@ int act_mod_nims( nt_opts * opts )
          fprintf(stderr,"-d modifying %d fields from '%s' image\n",
                  opts->flist.len, opts->infiles.list[filec]);
 
-      /* okay, let's actually trash the data fields */
-      if( modify_all_fields(nim, opts, g_nim2_fields, NT_NIM_NUM_FIELDS) )
-      {
+      /* Editing fields does not resize the loaded data or extension list. */
+      bytes = nifti_get_volsize(nim);
+      num_ext = nim->num_ext;
+      if( modify_all_fields(nim, opts, g_nim2_fields, NT_NIM_NUM_FIELDS) ){
+         nim->num_ext = num_ext;
+         nifti_image_free(nim);
+         return 1;
+      }
+      if( nim->num_ext != num_ext || nifti_get_volsize(nim) > bytes ){
+         fprintf(stderr,"** -mod_nim cannot resize the extension list "
+                        "or increase the data buffer\n");
+         nim->num_ext = num_ext;
          nifti_image_free(nim);
          return 1;
       }
@@ -3993,10 +4016,8 @@ int modify_field(void * basep, field_s * field, const char * data)
          case NT_DT_STRING:
          {
             char * dest = (char *)basep + field->offset;
-            nchars = dataLength;
+            /* strncpy already zero-pads short fields. */
             strncpy(dest, data, field->len);
-            if( nchars < field->len )  /* clear the rest */
-               memset(dest+nchars, '\0', field->len-nchars);
          }
          break;
    }
@@ -4032,7 +4053,7 @@ static int convert_datatype(nifti_image * nim, nifti_brick_list * NBL,
                             int new_type, int verify, int fail_choice)
 {
    void * newdata=NULL;
-   int    rv;
+   int    rv, nbyper;
 
    if( !nim || !nifti_datatype_is_valid(new_type, 1) ) {
       fprintf(stderr, "** convert datatype: no data (%p) or bad type (%d)\n",
@@ -4055,10 +4076,17 @@ static int convert_datatype(nifti_image * nim, nifti_brick_list * NBL,
       return 0;
    }
 
+   /* A wider datatype can push the byte count past INT64_MAX. */
+   nifti_datatype_sizes(new_type, &nbyper, NULL);
+   if( nbyper <= 0 || nim->nvox > INT64_MAX / nbyper ){
+      fprintf(stderr,"** invalid voxel size or converted image too large\n");
+      return 1;
+   }
+
    /* handle the second most challenging case next: no data */
    if( (!nim->data && !NBL) || nim->nvox <= 0 ) {
       nim->datatype = new_type;
-      nifti_datatype_sizes(nim->datatype, &(nim->nbyper), NULL);
+      nim->nbyper = nbyper;
       return 0;   /* done <whew!> */
    }
 
@@ -4073,7 +4101,7 @@ static int convert_datatype(nifti_image * nim, nifti_brick_list * NBL,
 
       /* success (data pointers have been replaced in NBL) */
       nim->datatype = new_type;
-      nifti_datatype_sizes(new_type, &(nim->nbyper), NULL);
+      nim->nbyper = nbyper;
       return 0;
    }
 
@@ -4111,7 +4139,7 @@ static int convert_datatype(nifti_image * nim, nifti_brick_list * NBL,
    free(nim->data);
    nim->data = newdata;
    nim->datatype = new_type;
-   nifti_datatype_sizes(new_type, &(nim->nbyper), NULL);
+   nim->nbyper = nbyper;
 
    /* return success, new data was applied */
    return 0;
@@ -4251,6 +4279,10 @@ static int convert_raw_data(void ** retdata, void * olddata, int old_type,
 
    /* allocate new memory (calloc, in case of partial filling) */
    nifti_datatype_sizes(new_type, &nbyper, NULL);   /* get nbyper */
+   if( nbyper <= 0 || (uint64_t)nvox > SIZE_MAX / nbyper ){
+      fprintf(stderr,"** converted data too large for a single buffer\n");
+      return -1;
+   }
    newdata = calloc(nvox, nbyper);
    if( !newdata ) {
       fprintf(stderr,"** failed to alloc for %" PRId64 " %s elements\n",
@@ -5879,7 +5911,8 @@ int fill_nim2_field_array( field_s * nim_fields )
 
    errs = 0;
 
-   NT_SFILL(nim, nif, DT_INT32,             ndim,  1, rv);  errs += rv;
+   /* Match the width of ndim on either byte order. */
+   NT_SFILL(nim, nif, DT_INT64,             ndim,  1, rv);  errs += rv;
    NT_SFILL(nim, nif, DT_INT64,               nx,  1, rv);  errs += rv;
    NT_SFILL(nim, nif, DT_INT64,               ny,  1, rv);  errs += rv;
    NT_SFILL(nim, nif, DT_INT64,               nz,  1, rv);  errs += rv;
@@ -6664,7 +6697,6 @@ int diff_nims_list( nifti_image * s0, nifti_image * s1, str_list * slist,
 int act_disp_ci( nt_opts * opts )
 {
    nifti_image *  nim;
-   void        *  data = NULL;
    char           space = ' ';  /* use space or newline */
    int            filenum, err;
    int64_t        len64;
@@ -6687,6 +6719,9 @@ int act_disp_ci( nt_opts * opts )
 
    for( filenum = 0; filenum < opts->infiles.len; filenum++ )
    {
+      /* Each file may need a different buffer size. */
+      void *data = NULL;
+
       err = 0;
       nim = nt_image_read(opts, opts->infiles.list[filenum], 0, 0);
       if( !nim ) continue;  /* errors are printed from library */
@@ -6720,18 +6755,9 @@ int act_disp_ci( nt_opts * opts )
       {
          fprintf(stderr,"** FAILURE for dataset '%s'\n", nim->fname);
          free(data);
-         data = NULL;
-         err++;
-      } else if ( len64/nim->nbyper > INT_MAX ) {
-         fprintf(stderr,"** %" PRId64 " is too many values to display\n",
-                 len64/nim->nbyper);
-         if( data ) { free(data); data = NULL; }
-         err++;
+         nifti_image_free(nim);
+         continue;
       }
-
-      /* remove check for length of time series  24 Apr 2006 */
-
-      if( err ){ nifti_image_free(nim);  continue; }
 
       /* now just print the results */
       if( g_debug > 0 )
@@ -6742,23 +6768,22 @@ int act_disp_ci( nt_opts * opts )
          fprintf(stdout,")\n");
       }
 
-      /* should we change disp_raw_data to allow for 64-bit nvalues? */
+      /* A collapsed image can contain more than INT_MAX values. */
       disp_raw_data(data, nim->datatype, len64 / nim->nbyper, space, 1);
-
+      free(data);
       nifti_image_free(nim);
    }
-
-   free(data);
 
    return 0;
 }
 
 
 #define NT_LOC_MAX_FLOAT_BUF 32
-int disp_raw_data( void * data, int type, int nvals, char space, int newline )
+int disp_raw_data( void * data, int type, int64_t nvals, char space, int newline )
 {
    char * dp, fbuf[NT_LOC_MAX_FLOAT_BUF];
-   int    c, size, nchar;
+   int64_t c;
+   int     size, nchar;
 
    nifti_datatype_sizes( type, &size, NULL );   /* get nbyper */
 
@@ -6874,15 +6899,17 @@ int clear_float_zeros( char * str )
    return 0;
 }
 
-/* return the number of volumes in the nifti_image */
-static int num_volumes(nifti_image * nim)
+/* Resolve '$' using the full volume count even for a single brick. */
+static int64_t num_volumes(const nifti_image *nim)
 {
-   int ind, nvols = 1;
+   int64_t nvols = 1;
+   int     ind;
 
-   if( nim->dim[0] < 1 ) return 0;
-
-   for( ind = 4; ind <= nim->dim[0]; ind++ )
-        nvols *= nim->dim[ind];
+   if( nim->dim[0] < 1 || nim->dim[0] > 7 ) return 0;
+   for( ind = 4; ind <= nim->dim[0]; ind++ ){
+      if( nim->dim[ind] <= 0 || nvols > INT64_MAX / nim->dim[ind] ) return 0;
+      nvols *= nim->dim[ind];
+   }
 
    return nvols;
 }
@@ -6980,7 +7007,9 @@ int nt_run_misc_nim_tests(nifti_image * nim)
 
    nt_test_dmat44_quatern(nim);
 
+   /* Allocating the copy can fail. */
    nim_copy = nifti_copy_nim_info(nim);
+   if( !nim_copy ) return 1;
    ival = diff_nims(nim, nim_copy, 1);
    nifti_image_free(nim_copy);
    printf("= diff in nim copy (hopefully 0): %d\n", ival);
@@ -7124,10 +7153,11 @@ static double mat44_max_fabs(mat44 m)
  *----------------------------------------------------------------------*/
 int act_cbl( nt_opts * opts )
 {
-   nifti_brick_list   NBL;
+   nifti_brick_list   NBL = { 0 };
    nifti_image      * nim;
    char             * fname, * selstr, * cp;
    int64_t          * blist;
+   int64_t            nvols;
    int                err = 0;
 
    if( g_debug > 2 )
@@ -7160,11 +7190,19 @@ int act_cbl( nt_opts * opts )
       fprintf(stderr,"+d -cbl: using '%s' for selection string\n", selstr);
 
    nim = nt_image_read(opts, fname, 0, 0);  /* get image */
-   if( !nim ) return 1;
+   if( !nim ){ free(fname); free(selstr); return 1; }
 
-   /* since nt can be zero now (sigh), check for it   02 Mar 2006 [rickr] */
-   blist = nifti_get_int64list(nim->nt > 0 ? num_volumes(nim) : 1, selstr);
+   nvols = num_volumes(nim);
    nifti_image_free(nim);             /* throw away, will re-load */
+
+   /* The brick loader must return the selected count as an int. */
+   if( nvols > INT_MAX && !strcmp(selstr, "[0..$]") ){
+      fprintf(stderr,"** -cbl: select at most %d of %" PRId64 " bricks\n",
+              INT_MAX, nvols);
+      free(fname); free(selstr);
+      return 1;
+   }
+   blist = nifti_get_int64list(nvols, selstr);
    if( !blist ) {
       fprintf(stderr,"** failed sub-brick selection using '%s'\n",selstr);
       free(fname);  free(selstr);  return 1;
@@ -7191,10 +7229,8 @@ int act_cbl( nt_opts * opts )
    if(g_debug>2) disp_field("new nim:\n",g_nim2_fields,nim,NT_NIM_NUM_FIELDS,1);
 
    /* and finally, write out results */
-   if( err == 0 && nifti_nim_is_valid(nim, g_debug) )
-      if( nifti_image_write_bricks_status(nim, &NBL) ) {
-         err++;
-      }
+   if( !err && (!nifti_nim_is_valid(nim, g_debug) ||
+                nifti_image_write_bricks_status(nim, &NBL)) ) err++;
 
    nifti_image_free(nim);
    nifti_free_NBL(&NBL);
@@ -7305,7 +7341,10 @@ int act_cci( nt_opts * opts )
    for( c = 1; c < 8; c++ )  /* nuke any collapsed dimension */
       if( opts->ci_dims[c] >= 0 ) nim->dim[c] = 1;
 
-   nifti_update_dims_from_array(nim);
+   if( nifti_update_dims_from_array(nim) ){
+      nifti_image_free(nim);
+      return 1;
+   }
 
    if(g_debug>2) disp_field("new nim:\n",g_nim2_fields,nim,NT_NIM_NUM_FIELDS,1);
 
@@ -7547,11 +7586,11 @@ void * nt_read_header(const char * fname, int * nver, int * swapped, int check,
  *
  * the returned object is a (max 4-D) nifti_image
  *----------------------------------------------------------------------*/
-nifti_image * nt_read_bricks(nt_opts * opts, char * fname, int len,
+nifti_image * nt_read_bricks(nt_opts * opts, char * fname, int64_t len,
                              int64_t * list, nifti_brick_list * NBL)
 {
     nifti_image * nim;
-    int           c;
+    int64_t       c, nvols, bsize;
 
     /* swapped is not necessary */
     if( !opts || !fname || !NBL ) {
@@ -7567,6 +7606,7 @@ nifti_image * nt_read_bricks(nt_opts * opts, char * fname, int len,
 
         /* do normal read */
         nim = nifti_image_read_bricks(fname, len, list, NBL);
+        if( !nim ) return NULL;
 
         /* possibly convert to a new datatype   [24 Feb 2022 rickr] */
         /* would alter NBL,datatype,nbyper     (save for later....) */
@@ -7593,7 +7633,7 @@ nifti_image * nt_read_bricks(nt_opts * opts, char * fname, int len,
             disp_raw_data(opts->new_dim, DT_INT64, 8, ' ', 1);
             printf("   new_datatype = %d\n", opts->new_datatype);
             if( list && len > 0 ) {
-                printf("   brick_list[%d] = ", len);
+                printf("   brick_list[%" PRId64 "] = ", len);
                 disp_raw_data(list, DT_INT64, len, ' ', 1);
             }
             fflush(stdout);  /* disp_raw_data uses stdout */
@@ -7607,9 +7647,36 @@ nifti_image * nt_read_bricks(nt_opts * opts, char * fname, int len,
         return NULL;
     }
 
-    /* now populate NBL (can be based only on len and nim) */
+    /* Derive brick size from the image size since unused dimensions
+     * can be zero.  Repeated bricks can enlarge the selection. */
+    nvols = num_volumes(nim);
+    if( nvols <= 0 || len <= 0 ){
+        nifti_image_free(nim);
+        return NULL;
+    }
+    bsize = nifti_get_volsize(nim) / nvols;
+    if( bsize <= 0 || (uint64_t)bsize > SIZE_MAX ||
+        (uint64_t)len > SIZE_MAX / sizeof(void *) || len > INT64_MAX / bsize ){
+        fprintf(stderr,"** nt_read_bricks: selection is too large\n");
+        nifti_image_free(nim);
+        return NULL;
+    }
+
+    /* Update the MAKE_IM header to match the selected bricks. */
+    if( len != nvols ){
+        /* Repeated bricks can activate dimensions with zero spacing. */
+        for( c = nim->ndim + 1; c <= 4; c++ )
+            nim->pixdim[c] = 1.0;
+        nim->dim[0] = 4;
+        nim->dim[4] = len;
+        if( nifti_update_dims_from_array(nim) ){
+            nifti_image_free(nim);
+            return NULL;
+        }
+    }
+
     NBL->nbricks = len;
-    NBL->bsize = nim->nbyper * nim->nx * nim->ny * nim->nz;
+    NBL->bsize = bsize;
     NBL->bricks = (void **)calloc(NBL->nbricks, sizeof(void *));
     if( !NBL->bricks ){
         fprintf(stderr,"** NRB: failed to alloc %" PRId64 " pointers\n",
@@ -7628,7 +7695,7 @@ nifti_image * nt_read_bricks(nt_opts * opts, char * fname, int len,
         NBL->bricks[c] = calloc(1, NBL->bsize);
         if( !NBL->bricks[c] ){
             fprintf(stderr,
-                    "** NRB: failed to alloc brick %d of %" PRId64 " bytes\n",
+                    "** NRB: failed to alloc brick %" PRId64 " of %" PRId64 " bytes\n",
                     c, NBL->bsize);
             nifti_free_NBL(NBL); nifti_image_free(nim); return NULL;
         }

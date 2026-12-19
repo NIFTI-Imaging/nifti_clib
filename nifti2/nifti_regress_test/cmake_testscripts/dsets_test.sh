@@ -60,4 +60,19 @@ echo diff failed to find differences.
 exit 1
 fi
 
+# Editing the rank changes the binary header while retaining all voxel bytes.
+five="five-$$.nii"
+four="four-$$.nii"
+trap 'rm -f "$five" "$four"' EXIT
+"$NT" -quiet -make_im -new_dim 5 2 3 4 2 3 0 0 -prefix "$five" || exit 1
+"$NT" -mod_nim -mod_field ndim 4 -prefix "$four" -infiles "$five" || exit 1
+dims=$("$NT" -quiet -disp_hdr -field dim -infiles "$four") || exit 1
+[ "$dims" = "4 2 3 4 2 3 0 0" ] || exit 1
+[ "$(wc -c < "$five")" -eq "$(wc -c < "$four")" ] || exit 1
+
+# A field edit cannot enlarge the buffer that was read from disk.
+if "$NT" -mod_nim -mod_field nbyper 16 -overwrite -infiles "$five"; then
+    exit 1
+fi
+
 exit 0
